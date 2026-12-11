@@ -91,33 +91,8 @@ async function resolveModels(vendorId: string): Promise<AiModelConfig[]> {
     return active.map((m) => ({ provider: m.provider, base_url: m.base_url, api_key: m.api_key, model_id: m.model_id, name: m.name }));
   }
 
-  // Safety fallback to env vars when DB models are not configured.
-  const envModels: AiModelConfig[] = [];
-  if (process.env.NVIDIA_API_KEY) {
-    envModels.push({
-      provider: "nvidia",
-      base_url: "https://integrate.api.nvidia.com/v1",
-      api_key: process.env.NVIDIA_API_KEY,
-      model_id: process.env.NVIDIA_MODEL || "meta/llama-3.3-70b-instruct",
-      name: "NVIDIA (env)",
-    });
-  }
-  if (process.env.GEMINI_API_KEY) {
-    envModels.push({
-      provider: "gemini",
-      base_url: "https://generativelanguage.googleapis.com/v1beta",
-      api_key: process.env.GEMINI_API_KEY,
-      model_id: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-      name: "Gemini (env)",
-    });
-  }
-  const order = (process.env.AI_PROVIDER_ORDER || "nvidia,gemini").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  envModels.sort((a, b) => {
-    const ai = order.indexOf(a.provider.toLowerCase());
-    const bi = order.indexOf(b.provider.toLowerCase());
-    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
-  });
-  return envModels;
+  // DB only (admin-managed AI models / vendor selection)
+  return [];
 }
 
 export async function answer(vendorId: string, message: string) {
@@ -185,7 +160,7 @@ export async function getPublicConfig(vendorId: string, originOrHost?: string | 
     afterHoursMessage: c.afterHoursMessage,
     escalationMessage: c.escalationMessage,
     escalateAfterFallbacks: c.escalateAfterFallbacks,
-    supportPhone: c.supportPhone || process.env.SUPPORT_PHONE || "",
+    supportPhone: c.supportPhone || "",
     launcherIcon: c.launcherIcon || "chat",
     sendButtonColor: c.useBrandColorForSendButton === false ? (c.sendButtonColor || c.primaryColor) : c.primaryColor,
     showCallIcon: c.showCallIcon === true,
