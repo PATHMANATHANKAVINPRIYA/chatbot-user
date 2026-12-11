@@ -1,6 +1,8 @@
 {
   "botName": "Support Assistant",
+  "headerSubtitle": "Usually replies instantly",
   "primaryColor": "#045da2",
+  "position": "right",
   "welcomeMessages": [
     "Hi there! 👋 How can I help you today?",
     "Ask me a question, or pick a topic below."
@@ -13,7 +15,7 @@
   ],
   "teaserMessage": "",
   "teaserDelaySeconds": 5,
-  "inactivityMessage": "Are you still there? I'm here to help — just type your question below 🙂",
+  "inactivityMessage": "Are you still there? I'm here to help — just type your question below.",
   "inactivitySeconds": 60,
   "helpfulPrompt": "Did this answer your question?",
   "fallbackMessage": "I don't have that information right now, but I'm here to help! You can tap the call icon at the top to connect with our team for more details, or try asking in a different way.",
@@ -30,7 +32,7 @@
     "start": 10,
     "end": 20
   },
-  "afterHoursMessage": "Our team is offline right now (Mon–Sat, 10 AM–8 PM). I can still help with your questions, and our team will be happy to assist you when we're back.",
+  "afterHoursMessage": "",
   "escalateAfterFallbacks": 2,
   "escalationMessage": "I want to make sure you get the right help. Please tap the call icon at the top and our team will gladly assist you with more information.",
   "autoReplies": [

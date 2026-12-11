@@ -9,6 +9,22 @@
   var accent = "#00ac54";
   var primary = "#045da2";
   var gradient = "linear-gradient(135deg, " + primary + ", " + accent + ")";
+  var side = "right";
+
+  function applySide() {
+    var isLeft = side === "left";
+    btn.style.right = isLeft ? "auto" : "20px";
+    btn.style.left = isLeft ? "20px" : "auto";
+    teaser.style.right = isLeft ? "auto" : "20px";
+    teaser.style.left = isLeft ? "20px" : "auto";
+    if (iframe) {
+      var mobile = window.matchMedia("(max-width: 480px)").matches;
+      if (!mobile) {
+        iframe.style.right = isLeft ? "auto" : "20px";
+        iframe.style.left = isLeft ? "20px" : "auto";
+      }
+    }
+  }
 
   var btn = document.createElement("button");
   btn.setAttribute("aria-label", "Open chat");
@@ -46,9 +62,13 @@
         "</svg>";
   }
 
+  function parentDomain() {
+    try { return window.location.origin; } catch (e) { return ""; }
+  }
+
   function createIframe() {
     iframe = document.createElement("iframe");
-    iframe.src = baseUrl + "/widget?vendorId=" + encodeURIComponent(vendorId);
+    iframe.src = baseUrl + "/widget?vendorId=" + encodeURIComponent(vendorId) + "&domain=" + encodeURIComponent(parentDomain());
     iframe.title = "Chat";
     var mobile = window.matchMedia("(max-width: 480px)").matches;
     iframe.style.cssText = mobile
@@ -56,6 +76,7 @@
       : "position:fixed;bottom:90px;right:20px;width:380px;height:560px;max-height:calc(100vh - 110px);border:none;" +
         "border-radius:16px;box-shadow:0 16px 40px rgba(0,0,0,.22);z-index:2147483001;display:none;background:#fff";
     document.body.appendChild(iframe);
+    applySide();
   }
 
   function toggle(state) {
@@ -70,10 +91,20 @@
     if (e.origin === baseUrl && e.data === "chatbot:close") toggle(false);
   });
 
-  // Load the vendor's color and teaser message
-  fetch(baseUrl + "/api/config?vendorId=" + encodeURIComponent(vendorId))
+  // Load the vendor's appearance and teaser message
+  fetch(baseUrl + "/api/config?vendorId=" + encodeURIComponent(vendorId) + "&origin=" + encodeURIComponent((function(){ try { return window.location.origin; } catch(e){ return ""; } })()))
     .then(function (r) { return r.json(); })
     .then(function (cfg) {
+      if (cfg && cfg.domainAllowed === false) {
+        // Domain is not allowed; do not show chatbot.
+        if (btn && btn.parentNode) btn.parentNode.removeChild(btn);
+        if (teaser && teaser.parentNode) teaser.parentNode.removeChild(teaser);
+        return;
+      }
+      if (cfg.position === "left" || cfg.position === "right") {
+        side = cfg.position;
+        applySide();
+      }
       if (cfg.primaryColor) {
         primary = cfg.primaryColor;
         gradient = "linear-gradient(135deg, " + primary + ", " + accent + ")";

@@ -14,7 +14,11 @@ type Msg = {
 type BusinessHours = { timezone: string; days: number[]; start: number; end: number };
 type Config = {
   botName: string;
+  headerSubtitle?: string;
   primaryColor: string;
+  secondaryColor?: string;
+  colorMode?: "solid" | "gradient";
+  position?: "left" | "right";
   welcomeMessages: string[];
   quickReplies: string[];
   inactivityMessage: string;
@@ -25,15 +29,33 @@ type Config = {
   escalationMessage: string;
   escalateAfterFallbacks: number;
   supportPhone?: string;
+  domainAllowed?: boolean;
+  launcherIcon?: "chat" | "bot";
+  sendButtonColor?: string;
+  showCallIcon?: boolean;
+  brandIconUrl?: string;
 };
 
 type ContactType = "email" | "phone";
 type UserProfile = { name: string; contactType: ContactType; contact: string };
 
 let nextId = 1;
+const uid = () => Date.now() + nextId++;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ACCENT = "#00ac54";
 const PROFILE_KEY = "chat_user_profile";
+const SESSION_KEY = "chat_session_id";
+
+function getSessionId(vendorId: string) {
+  if (typeof window === "undefined") return "";
+  const key = `${SESSION_KEY}:${vendorId}`;
+  let id = sessionStorage.getItem(key);
+  if (!id) {
+    id = (crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`).replace(/[^a-zA-Z0-9_-]/g, "");
+    sessionStorage.setItem(key, id);
+  }
+  return id;
+}
 
 function loadProfile(vendorId: string): UserProfile | null {
   if (typeof window === "undefined") return null;
@@ -58,6 +80,33 @@ function loadProfile(vendorId: string): UserProfile | null {
 
 function saveProfile(vendorId: string, profile: UserProfile) {
   sessionStorage.setItem(`${PROFILE_KEY}:${vendorId}`, JSON.stringify(profile));
+}
+
+// Persist name + contact to the DB (per vendor). Never blocks the chat:
+// failures are logged so they show up in the console instead of vanishing.
+async function saveLead(vendorId: string, sessionId: string, profile: UserProfile): Promise<{ blocked?: boolean }> {
+  try {
+    const res = await fetch("/api/lead", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        vendorId,
+        sessionId,
+        name: profile.name,
+        contactType: profile.contactType,
+        contact: profile.contact,
+      }),
+    });
+    const data = await res.json().catch(() => ({} as any));
+    if (!res.ok) {
+      console.error("Failed to save contact details:", res.status, data);
+      return { blocked: res.status === 403 && data?.error === "blocked" };
+    }
+    return {};
+  } catch (err) {
+    console.error("Failed to save contact details:", err);
+    return {};
+  }
 }
 
 function validateContact(type: ContactType, value: string): string | null {
@@ -112,7 +161,12 @@ function RichText({ text }: { text: string }) {
           const trailing = match?.[2] ?? "";
           return (
             <span key={i}>
-              <a href={href} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                className="break-all font-medium text-blue-600 hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
+              >
                 {href}
               </a>
               {trailing}
@@ -126,14 +180,28 @@ function RichText({ text }: { text: string }) {
 }
 
 export default function ChatWindow() {
-  const vendorId = useSearchParams().get("vendorId") || "default";
+  const searchParams = useSearchParams();
+  const vendorId = searchParams.get("vendorId") || "default";
+  const themeParam = searchParams.get("theme");
+  const [isDark, setIsDark] = useState(false);
   const [config, setConfig] = useState<Config | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
 
+  useEffect(() => {
+    if (themeParam === "dark") { setIsDark(true); return; }
+    if (themeParam === "light") { setIsDark(false); return; }
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => setIsDark(mq.matches);
+    apply();
+    mq.addEventListener?.("change", apply);
+    return () => mq.removeEventListener?.("change", apply);
+  }, [themeParam]);
+
   // Onboarding
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [sessionId, setSessionId] = useState("");
   const [onboardingStep, setOnboardingStep] = useState<"contact" | "name" | "done">("contact");
   const [contactType, setContactType] = useState<ContactType>("email");
   const [contactValue, setContactValue] = useState("");
@@ -142,19 +210,24 @@ export default function ChatWindow() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [draftContact, setDraftContact] = useState<{ type: ContactType; value: string } | null>(null);
 
+  useEffect(() => {
+    setSessionId(getSessionId(vendorId));
+  }, [vendorId]);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const nudged = useRef(false);
   const fallbacks = useRef(0);
   const openedRef = useRef(false);
 
   const addBot = (m: Omit<Msg, "id" | "role">) =>
-    setMessages((prev) => [...prev, { id: nextId++, role: "bot", ...m }]);
+    setMessages((prev) => [...prev, { id: uid(), role: "bot", ...m }]);
 
   // Load config + decide onboarding
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const cfg: Config = await fetch(`/api/config?vendorId=${encodeURIComponent(vendorId)}`).then((r) => r.json());
+      const domain = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("domain") || "") : "";
+      const cfg: Config = await fetch(`/api/config?vendorId=${encodeURIComponent(vendorId)}&origin=${encodeURIComponent(domain)}`).then((r) => r.json());
       if (cancelled) return;
       setConfig(cfg);
 
@@ -162,6 +235,44 @@ export default function ChatWindow() {
       if (existing) {
         setProfile(existing);
         setOnboardingStep("done");
+        const sid = getSessionId(vendorId);
+        // Re-sync the lead in case the first save failed (e.g. DB was down);
+        // the server ignores duplicates for the same session.
+        void saveLead(vendorId, sid, existing);
+
+        // Load previous chats for this same session (old sessions are not shown).
+        openedRef.current = true; // prevent welcome replay while checking history
+        try {
+          const domain = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("domain") || "") : "";
+          const r = await fetch(`/api/messages?vendorId=${encodeURIComponent(vendorId)}&sessionId=${encodeURIComponent(sid)}&origin=${encodeURIComponent(domain)}`);
+          const d = await r.json();
+          const hist = Array.isArray(d?.messages) ? d.messages : [];
+          if (!cancelled && hist.length > 0) {
+            setMessages(hist.map((m: any) => ({
+              id: uid(),
+              role: m.role === "user" ? "user" : "bot",
+              text: String(m.message || ""),
+            })));
+          } else if (!cancelled) {
+            // No history for this session: show normal welcome
+            const name = existing.name;
+            const opening = [...cfg.welcomeMessages];
+            if (name && opening.length > 0) opening[0] = `Hi ${name}! 👋 How can I help you today?`;
+            for (let i = 0; i < opening.length; i++) {
+              setTyping(true);
+              await sleep(500);
+              if (cancelled) return;
+              setTyping(false);
+              const isLast = i === opening.length - 1;
+              addBot({ text: opening[i], suggestions: isLast ? cfg.quickReplies : undefined });
+            }
+          }
+        } catch {
+          if (!cancelled) {
+            // fallback: allow normal welcome effect
+            openedRef.current = false;
+          }
+        }
         // fall through to welcome sequence below via openedRef guard
       } else {
         // Start onboarding greeting
@@ -192,7 +303,7 @@ export default function ChatWindow() {
       if (name) {
         opening[0] = `Hi ${name}! 👋 How can I help you today?`;
       }
-      if (!isOpenNow(config.businessHours) && config.afterHoursMessage) opening.push(config.afterHoursMessage);
+
       for (let i = 0; i < opening.length; i++) {
         setTyping(true);
         await sleep(700);
@@ -228,21 +339,34 @@ export default function ChatWindow() {
   async function send(text: string) {
     const msg = text.trim();
     if (!msg || typing || onboardingStep !== "done") return;
-    setMessages((p) => [...p, { id: nextId++, role: "user", text: msg }]);
+    setMessages((p) => [...p, { id: uid(), role: "user", text: msg }]);
     setInput("");
     setTyping(true);
     try {
+      const domain = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("domain") || "") : "";
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           vendorId,
+          sessionId: sessionId || getSessionId(vendorId),
           message: msg,
+          domain,
           user: profile ? { name: profile.name, contactType: profile.contactType, contact: profile.contact } : undefined,
         }),
       });
       const data = await res.json();
       await sleep(400);
+
+      if (!res.ok) {
+        if (res.status === 403 && data?.error === "blocked") {
+          addBot({ text: data.reply ?? "This chat is unavailable for this contact." });
+          return;
+        }
+        addBot({ text: data.reply ?? "This chatbot is currently unavailable. Please try again later." });
+        return;
+      }
+
       addBot({
         text: data.reply ?? "I'm having a little trouble right now. Please try again, or type \"talk to a human\" and our team will be happy to help.",
         sourceTitle: data.sourceTitle,
@@ -275,7 +399,7 @@ export default function ChatWindow() {
     setDraftContact({ type: contactType, value });
     setMessages((p) => [
       ...p,
-      { id: nextId++, role: "user", text: `${contactType === "email" ? "Email" : "Phone"}: ${value}` },
+      { id: uid(), role: "user", text: `${contactType === "email" ? "Email" : "Phone"}: ${value}` },
     ]);
     setOnboardingStep("name");
     // prompt for name
@@ -284,7 +408,7 @@ export default function ChatWindow() {
     }, 200);
   }
 
-  function handleNameSubmit(e: React.FormEvent) {
+  async function handleNameSubmit(e: React.FormEvent) {
     e.preventDefault();
     const err = validateName(nameValue);
     if (err) {
@@ -304,6 +428,12 @@ export default function ChatWindow() {
     // Hide onboarding chats and start fresh conversation
     setMessages([]);
     setOnboardingStep("done");
+
+    const sid = sessionId || getSessionId(vendorId);
+    const result = await saveLead(vendorId, sid, newProfile);
+    if (result.blocked) {
+      addBot({ text: "This contact has been blocked. Please contact support." });
+    }
   }
 
   // Automated: reply after "Did this answer your question?"
@@ -311,7 +441,7 @@ export default function ChatWindow() {
     setMessages((p) => p.map((m) => (m.id === id ? { ...m, askFeedback: false } : m)));
     addBot(
       helpful
-        ? { text: "Great! 😊 Anything else I can help with?" }
+        ? { text: "Great! 👍 Anything else I can help with?" }
         : {
             text: "No problem! I want to help you get the right answer. You can try asking in a different way, or tap the call icon at the top to connect with our team for more details.",
             suggestions: config?.quickReplies,
@@ -330,28 +460,44 @@ export default function ChatWindow() {
   }
 
   const color = config?.primaryColor ?? "#045da2";
-  const gradient = `linear-gradient(135deg, ${color}, ${ACCENT})`;
+  const secondary = config?.secondaryColor ?? ACCENT;
+  const gradient = config?.colorMode === "solid" ? color : `linear-gradient(135deg, ${color}, ${secondary})`;
+  const sendColor = config?.sendButtonColor || color;
   const lastId = messages.at(-1)?.id;
   const phone = config?.supportPhone?.trim();
+  const showCall = config?.showCallIcon === true && !!phone;
+
+  if (config?.domainAllowed === false) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-white p-6 text-center text-sm text-gray-600">
+        This chatbot is not available on this domain.
+      </div>
+    );
+  }
 
   const showContactForm = onboardingStep === "contact" && !typing && messages.length > 0;
   const showNameForm = onboardingStep === "name" && !typing;
 
   return (
-    <div className="flex h-dvh flex-col bg-white text-sm text-gray-900">
+    <div className={`flex h-dvh flex-col text-sm ${isDark ? "dark bg-[#0f172a] text-gray-100" : "bg-white text-gray-900"}`}>
       {/* Header */}
       <div
         className="flex shrink-0 items-center justify-between px-4 py-3 text-white shadow-md"
         style={{ background: gradient }}
       >
-        <div>
-          <div className="font-semibold">{config?.botName ?? "Chat"}</div>
-          <div className="text-xs opacity-90">
-            {profile ? `Chatting as ${profile.name}` : "Usually replies instantly"}
+        <div className="flex items-center gap-3 min-w-0">
+          {config?.brandIconUrl ? (
+            <img src={config.brandIconUrl} alt="" className="h-9 w-9 rounded-full bg-white/20 object-contain p-0.5" />
+          ) : null}
+          <div className="min-w-0">
+            <div className="font-semibold truncate">{config?.botName ?? "Chat"}</div>
+            <div className="text-xs opacity-90 truncate">
+              {profile ? `Chatting as ${profile.name}` : (config?.headerSubtitle || "Usually replies instantly")}
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {phone && (
+          {showCall && (
             <a
               href={`tel:${phone.replace(/[^\d+]/g, "")}`}
               aria-label="Call support"
@@ -378,13 +524,15 @@ export default function ChatWindow() {
       </div>
 
       {/* Messages */}
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-gray-50 p-3">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-gray-50 p-3 dark:bg-[#111b2e]">
         {messages.map((m) => (
           <div key={m.id} className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
             <div className="max-w-[85%]">
               <div
                 className={`whitespace-pre-wrap rounded-2xl px-3 py-2 shadow-sm ${
-                  m.role === "user" ? "text-white" : "border border-gray-100 bg-white"
+                  m.role === "user"
+                    ? "text-white"
+                    : "border border-gray-100 bg-white text-gray-900 dark:border-gray-700 dark:bg-[#1a2438] dark:text-gray-100"
                 }`}
                 style={m.role === "user" ? { background: gradient } : undefined}
               >
@@ -392,17 +540,17 @@ export default function ChatWindow() {
               </div>
 
               {m.askFeedback && (
-                <div className="mt-1 flex items-center gap-2 text-xs text-gray-500">
+                <div className="mt-1 flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
                   {config?.helpfulPrompt}
                   <button
                     onClick={() => feedback(m.id, true)}
-                    className="rounded border px-2 py-0.5 hover:bg-gray-100"
+                    className="rounded border px-2 py-0.5 hover:bg-gray-100 dark:hover:bg-gray-700"
                   >
                     👍 Yes
                   </button>
                   <button
                     onClick={() => feedback(m.id, false)}
-                    className="rounded border px-2 py-0.5 hover:bg-gray-100"
+                    className="rounded border px-2 py-0.5 hover:bg-gray-100 dark:hover:bg-gray-700"
                   >
                     👎 No
                   </button>
@@ -429,11 +577,11 @@ export default function ChatWindow() {
         {/* Onboarding: contact step */}
         {showContactForm && (
           <div className="flex justify-start">
-            <div className="w-full max-w-[85%] rounded-2xl border border-gray-100 bg-white p-3 shadow-sm">
-              <p className="mb-2 font-medium text-gray-800">How would you like to continue?</p>
+            <div className="w-full max-w-[85%] rounded-2xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-[#1a2438]">
+              <p className="mb-2 font-medium text-gray-800 dark:text-gray-100">How would you like to continue?</p>
               <form onSubmit={handleContactSubmit} className="space-y-3">
                 <div className="space-y-2">
-                  <label className="flex cursor-pointer items-center gap-2 text-gray-700">
+                  <label className="flex cursor-pointer items-center gap-2 text-gray-700 dark:text-gray-200">
                     <input
                       type="radio"
                       name="contactType"
@@ -447,7 +595,7 @@ export default function ChatWindow() {
                     />
                     <span>Email</span>
                   </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-gray-700">
+                  <label className="flex cursor-pointer items-center gap-2 text-gray-700 dark:text-gray-200">
                     <input
                       type="radio"
                       name="contactType"
@@ -472,13 +620,13 @@ export default function ChatWindow() {
                       if (contactError) setContactError(null);
                     }}
                     placeholder={contactType === "email" ? "Enter your email" : "Enter your phone number"}
-                    className={`w-full rounded-lg border px-3 py-2 text-sm outline-none focus:border-gray-400 ${
-                      contactError ? "border-red-400 bg-red-50" : "border-gray-200"
+                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-gray-400 dark:bg-[#0f172a] dark:text-gray-100 dark:placeholder:text-gray-400 ${
+                      contactError ? "border-red-400 bg-red-50 dark:bg-red-950/30" : "border-gray-200 dark:border-gray-600"
                     }`}
                     aria-label={contactType === "email" ? "Email address" : "Phone number"}
                     autoComplete={contactType === "email" ? "email" : "tel"}
                   />
-                  {contactError && <p className="mt-1 text-xs text-red-600">{contactError}</p>}
+                  {contactError && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{contactError}</p>}
                 </div>
 
                 <button
@@ -496,10 +644,10 @@ export default function ChatWindow() {
         {/* Onboarding: name step */}
         {showNameForm && (
           <div className="flex justify-start">
-            <div className="w-full max-w-[85%] rounded-2xl border border-gray-100 bg-white p-3 shadow-sm">
+            <div className="w-full max-w-[85%] rounded-2xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-[#1a2438]">
               <form onSubmit={handleNameSubmit} className="space-y-3">
                 <div>
-                  <label htmlFor="chat-name" className="mb-1 block text-sm font-medium text-gray-800">
+                  <label htmlFor="chat-name" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-100">
                     Your name
                   </label>
                   <input
@@ -511,13 +659,13 @@ export default function ChatWindow() {
                       if (nameError) setNameError(null);
                     }}
                     placeholder="Enter your name"
-                    className={`w-full rounded-lg border px-3 py-2 text-sm outline-none focus:border-gray-400 ${
-                      nameError ? "border-red-400 bg-red-50" : "border-gray-200"
+                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-gray-400 dark:bg-[#0f172a] dark:text-gray-100 dark:placeholder:text-gray-400 ${
+                      nameError ? "border-red-400 bg-red-50 dark:bg-red-950/30" : "border-gray-200 dark:border-gray-600"
                     }`}
                     autoComplete="name"
                     maxLength={60}
                   />
-                  {nameError && <p className="mt-1 text-xs text-red-600">{nameError}</p>}
+                  {nameError && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{nameError}</p>}
                 </div>
                 <button
                   type="submit"
@@ -531,7 +679,7 @@ export default function ChatWindow() {
           </div>
         )}
 
-        {typing && <div className="w-fit rounded-2xl border border-gray-100 bg-white px-3 py-2 text-gray-400 shadow-sm">typing...</div>}
+        {typing && <div className="w-fit rounded-2xl border border-gray-100 bg-white px-3 py-2 text-gray-400 shadow-sm dark:border-gray-700 dark:bg-[#1a2438] dark:text-gray-400">typing...</div>}
         <div ref={bottomRef} />
       </div>
 
@@ -541,19 +689,19 @@ export default function ChatWindow() {
           e.preventDefault();
           send(input);
         }}
-        className="flex shrink-0 gap-2 border-t bg-white p-2"
+        className="flex shrink-0 gap-2 border-t bg-white p-2 dark:border-gray-700 dark:bg-[#0f172a]"
       >
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder={onboardingStep === "done" ? "Type your question..." : "Complete the steps above to start chatting..."}
-          className="flex-1 rounded-full border px-3 py-2 outline-none focus:border-gray-400 disabled:bg-gray-50 disabled:text-gray-400"
+          className="flex-1 rounded-full border border-gray-200 dark:border-gray-600 bg-white px-3 py-2 text-gray-900 outline-none focus:border-gray-400 disabled:bg-gray-50 disabled:text-gray-400 dark:border-gray-700 dark:bg-[#1a2438] dark:text-gray-100 dark:placeholder:text-gray-400 dark:disabled:bg-[#162033]"
           disabled={onboardingStep !== "done"}
         />
         <button
           type="submit"
           className="rounded-full px-4 font-medium text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
-          style={{ background: gradient }}
+          style={{ background: sendColor }}
           disabled={typing || onboardingStep !== "done"}
         >
           Send
@@ -562,3 +710,8 @@ export default function ChatWindow() {
     </div>
   );
 }
+
+
+
+
+

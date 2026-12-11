@@ -1,9 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { getTrainingDocuments } from "./supabase";
 
 export type BotConfig = {
   botName: string;
+  headerSubtitle: string;
   primaryColor: string;
+  secondaryColor?: string;
+  colorMode?: "solid" | "gradient";
+  position: "left" | "right";
   welcomeMessages: string[];
   quickReplies: string[];
   teaserMessage: string;
@@ -17,6 +22,12 @@ export type BotConfig = {
   escalateAfterFallbacks: number;
   businessHours?: { timezone: string; days: number[]; start: number; end: number };
   autoReplies: { keywords: string[]; reply: string }[];
+  allowedDomains?: string[];
+  launcherIcon?: "chat" | "bot";
+  sendButtonColor?: string;
+  useBrandColorForSendButton?: boolean;
+  showCallIcon?: boolean;
+  supportPhone?: string;
 };
 
 export type Section = {
@@ -31,7 +42,8 @@ type KnowledgeBase = { config: BotConfig; sections: Section[]; avgLength: number
 
 const DOCS_DIR = path.join(process.cwd(), "docs");
 const VENDOR_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
-const cache = new Map<string, KnowledgeBase>();
+const cache = new Map<string, { kb: KnowledgeBase; at: number }>();
+const CACHE_TTL_MS = 60_000;
 
 const STOPWORDS = new Set(
   (
@@ -49,13 +61,37 @@ function stem(w: string) {
   return w;
 }
 
+const SYNONYMS: Record<string, string> = {
+  course: "program",
+  courses: "program",
+  programme: "program",
+  programmes: "program",
+  programs: "program",
+  program: "program",
+  qualification: "program",
+  qualifications: "program",
+  qualifi: "program", // stemmed/partial
+  diploma: "program",
+  diplomas: "program",
+  class: "program",
+  classes: "program",
+  training: "program",
+  certific: "program",
+  certificate: "program",
+};
+
+function normalizeToken(w: string) {
+  const s = stem(w);
+  return SYNONYMS[s] ?? SYNONYMS[w] ?? s;
+}
+
 export function tokenize(text: string) {
   return text
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
     .filter((w) => w.length > 1 && !STOPWORDS.has(w))
-    .map(stem);
+    .map(normalizeToken);
 }
 
 function parseMarkdown(md: string, fileName: string) {
@@ -88,10 +124,14 @@ function parseMarkdown(md: string, fileName: string) {
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
 export async function loadKnowledgeBase(vendorId: string): Promise<KnowledgeBase> {
-  const id = VENDOR_ID_RE.test(vendorId) && (await exists(path.join(DOCS_DIR, vendorId))) ? vendorId : "default";
-  if (process.env.NODE_ENV === "production" && cache.has(id)) return cache.get(id)!;
+  const safeVendorId = VENDOR_ID_RE.test(vendorId) ? vendorId : "default";
+  const id = safeVendorId !== "default" && (await exists(path.join(DOCS_DIR, safeVendorId))) ? safeVendorId : "default";
+
+  const cached = cache.get(safeVendorId);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.kb;
+
   const dir = path.join(DOCS_DIR, id);
-    const readJson = async <T>(p: string) =>
+  const readJson = async <T>(p: string) =>
     JSON.parse((await fs.readFile(p, "utf8")).replace(/^\uFEFF/, "")) as T;
 
   const base = await readJson<BotConfig>(path.join(DOCS_DIR, "default", "bot.json"));
@@ -102,17 +142,36 @@ export async function loadKnowledgeBase(vendorId: string): Promise<KnowledgeBase
       : base;
 
   const sections: Section[] = [];
-  for (const f of (await fs.readdir(dir)).filter((f) => f.endsWith(".md"))) {
-    const md = await fs.readFile(path.join(dir, f), "utf8");
-    for (const s of parseMarkdown(md, f)) {
-      sections.push({ ...s, tokens: tokenize(`${s.heading} ${s.content}`), headingTokens: new Set(tokenize(s.heading)) });
+
+  // 1) Local markdown files (default/vendor folder fallback)
+  if (await exists(dir)) {
+    for (const f of (await fs.readdir(dir)).filter((f) => f.endsWith(".md"))) {
+      const md = await fs.readFile(path.join(dir, f), "utf8");
+      for (const s of parseMarkdown(md, f)) {
+        sections.push({ ...s, tokens: tokenize(`${s.heading} ${s.content}`), headingTokens: new Set(tokenize(s.heading)) });
+      }
     }
   }
+
+  // 2) Uploaded training documents from DB (vendor dashboard)
+  const dbDocs = await getTrainingDocuments(safeVendorId);
+  for (const doc of dbDocs) {
+    const title = (doc.title || "Document").trim() || "Document";
+    for (const s of parseMarkdown(doc.content || "", `${title}.md`)) {
+      sections.push({
+        ...s,
+        docTitle: title,
+        tokens: tokenize(`${s.heading} ${s.content}`),
+        headingTokens: new Set(tokenize(s.heading)),
+      });
+    }
+  }
+
   const docFreq = new Map<string, number>();
   for (const s of sections) for (const t of new Set(s.tokens)) docFreq.set(t, (docFreq.get(t) ?? 0) + 1);
   const avgLength = sections.reduce((n, s) => n + s.tokens.length, 0) / Math.max(sections.length, 1);
   const kb = { config, sections, avgLength, docFreq };
-  cache.set(id, kb);
+  cache.set(safeVendorId, { kb, at: Date.now() });
   return kb;
 }
 

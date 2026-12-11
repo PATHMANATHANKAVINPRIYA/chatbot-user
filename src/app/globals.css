@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Class-based dark mode: toggle the `.dark` class (the widget sets it from
+   the ?theme param, falling back to the OS prefers-color-scheme). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #ffffff;
   --foreground: #171717;

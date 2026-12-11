@@ -1,69 +1,70 @@
-const TIMEOUT_MS = 15000;
+﻿const TIMEOUT_MS = 15000;
 
-type Provider = (system: string, user: string) => Promise<string | undefined>;
+export type AiModelConfig = {
+  provider: string;
+  base_url?: string | null;
+  api_key: string;
+  model_id: string;
+  name?: string;
+};
 
-// NVIDIA (OpenAI-compatible API)
-const callNvidia: Provider = async (system, user) => {
-  const key = process.env.NVIDIA_API_KEY;
-  if (!key) throw new Error("NVIDIA_API_KEY is not set");
-  const res = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+async function callGemini(model: AiModelConfig, system: string, user: string): Promise<string | undefined> {
+  const base = (model.base_url || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
+  const url = `${base}/models/${encodeURIComponent(model.model_id)}:generateContent`;
+  const res = await fetch(url, {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    headers: { "x-goog-api-key": model.api_key, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: process.env.NVIDIA_MODEL || "meta/llama-3.3-70b-instruct",
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      temperature: 0.2,
-      max_tokens: 500,
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: user }] }],
+      generationConfig: { temperature: 0.2, maxOutputTokens: 900 },
     }),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`NVIDIA ${res.status}: ${await res.text()}`);
-  const data = await res.json();
-  return data.choices?.[0]?.message?.content?.trim();
-};
-
-// Google Gemini
-const callGemini: Provider = async (system, user) => {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error("GEMINI_API_KEY is not set");
-  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-    {
-      method: "POST",
-      headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: user }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 500 },
-      }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    }
-  );
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
   const data = await res.json();
   return data.candidates?.[0]?.content?.parts
     ?.map((p: { text?: string }) => p.text ?? "")
     .join("")
     .trim();
-};
+}
 
-const PROVIDERS: Record<string, Provider> = { nvidia: callNvidia, gemini: callGemini };
+async function callOpenAICompatible(model: AiModelConfig, system: string, user: string): Promise<string | undefined> {
+  const base = (model.base_url || (model.provider === "nvidia" ? "https://integrate.api.nvidia.com/v1" : "")).replace(/\/+$/, "");
+  if (!base) throw new Error(`Missing base_url for provider "${model.provider}"`);
+  const url = `${base}/chat/completions`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${model.api_key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: model.model_id,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      temperature: 0.2,
+      max_tokens: 900,
+    }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`${model.provider} ${res.status}: ${await res.text()}`);
+  const data = await res.json();
+  return data.choices?.[0]?.message?.content?.trim();
+}
 
-/** Tries each provider in order and returns the first answer, or null if all fail. */
-export async function generateAnswer(system: string, user: string): Promise<string | null> {
-  const order = (process.env.AI_PROVIDER_ORDER || "nvidia,gemini").split(",").map((s) => s.trim());
-  for (const name of order) {
-    const provider = PROVIDERS[name];
-    if (!provider) continue;
+async function callModel(model: AiModelConfig, system: string, user: string): Promise<string | undefined> {
+  if (model.provider.toLowerCase() === "gemini") return callGemini(model, system, user);
+  return callOpenAICompatible(model, system, user);
+}
+
+/** Tries each configured model in order and returns the first answer, or null if all fail. */
+export async function generateAnswer(system: string, user: string, models: AiModelConfig[]): Promise<string | null> {
+  for (const model of models) {
     try {
-      const text = await provider(system, user);
+      const text = await callModel(model, system, user);
       if (text) return text;
     } catch (err) {
-      console.error(`[ai] ${name} failed:`, err); // server log only, never sent to the user
+      console.error(`[ai] ${model.name || model.provider}/${model.model_id} failed:`, err);
     }
   }
   return null;
