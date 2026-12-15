@@ -21,39 +21,40 @@ function isValidName(value: string) {
 }
 
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => null);
+  try {
+    const body = await req.json().catch(() => null);
 
-  const vendorId = clean(body?.vendorId, 64);
-  const botId = clean(body?.botId, 64);
-  const sessionId = clean(body?.sessionId, 128);
-  const name = clean(body?.name, 60).replace(/\s+/g, " ");
-  const contactType = clean(body?.contactType, 10);
-  const contactRaw = clean(body?.contact, 120);
-  const contact = contactType === "email" ? contactRaw.toLowerCase() : contactRaw;
+    const vendorId = clean(body?.vendorId, 64);
+    const botId = clean(body?.botId, 64);
+    const sessionId = clean(body?.sessionId, 128);
+    const name = clean(body?.name, 60).replace(/\s+/g, " ");
+    const contactType = clean(body?.contactType, 10);
+    const contactRaw = clean(body?.contact, 120);
+    const contact = contactType === "email" ? contactRaw.toLowerCase() : contactRaw;
 
-  if (!VENDOR_ID_RE.test(vendorId)) {
-    return Response.json({ error: "Invalid vendorId" }, { status: 400 });
-  }
-  if (!SESSION_ID_RE.test(sessionId)) {
-    return Response.json({ error: "Invalid sessionId" }, { status: 400 });
-  }
-  if (!isValidName(name)) {
-    return Response.json({ error: "Invalid name" }, { status: 400 });
-  }
-  if (contactType !== "email" && contactType !== "phone") {
-    return Response.json({ error: "Invalid contact type" }, { status: 400 });
-  }
-  if (contactType === "email" && !isValidEmail(contact)) {
-    return Response.json({ error: "Invalid email" }, { status: 400 });
-  }
-  if (contactType === "phone" && !isValidPhone(contact)) {
-    return Response.json({ error: "Invalid phone number" }, { status: 400 });
-  }
+    if (!VENDOR_ID_RE.test(vendorId)) {
+      return Response.json({ error: "Invalid vendorId" }, { status: 400 });
+    }
+    if (!SESSION_ID_RE.test(sessionId)) {
+      return Response.json({ error: "Invalid sessionId" }, { status: 400 });
+    }
+    if (!isValidName(name)) {
+      return Response.json({ error: "Invalid name" }, { status: 400 });
+    }
+    if (contactType !== "email" && contactType !== "phone") {
+      return Response.json({ error: "Invalid contact type" }, { status: 400 });
+    }
+    if (contactType === "email" && !isValidEmail(contact)) {
+      return Response.json({ error: "Invalid email" }, { status: 400 });
+    }
+    if (contactType === "phone" && !isValidPhone(contact)) {
+      return Response.json({ error: "Invalid phone number" }, { status: 400 });
+    }
 
-  const supabase = getSupabaseAdmin() ?? getSupabase();
-  if (!supabase) {
-    return Response.json({ error: "Database not configured" }, { status: 500 });
-  }
+    const supabase = getSupabaseAdmin() ?? getSupabase();
+    if (!supabase) {
+      return Response.json({ error: "Database not configured" }, { status: 500 });
+    }
 
   // Create or reuse customer by unique contact (per vendor).
   let findQ = supabase
@@ -153,5 +154,9 @@ export async function POST(req: Request) {
     }
   }
 
-  return Response.json({ ok: true, customerId, sessionId });
+    return Response.json({ ok: true, customerId, sessionId });
+  } catch (e) {
+    console.error("lead route error", e);
+    return Response.json({ error: "Could not save details", detail: e instanceof Error ? e.message : String(e) }, { status: 500 });
+  }
 }

@@ -205,7 +205,7 @@ export default function ChatWindow() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [sessionId, setSessionId] = useState("");
   const [onboardingStep, setOnboardingStep] = useState<"contact" | "name" | "done">("contact");
-  const [contactType, setContactType] = useState<ContactType>("email");
+  const [contactType, setContactType] = useState<ContactType>("phone");
   const [contactValue, setContactValue] = useState("");
   const [contactError, setContactError] = useState<string | null>(null);
   const [nameValue, setNameValue] = useState("");
@@ -590,20 +590,6 @@ export default function ChatWindow() {
                     <input
                       type="radio"
                       name="contactType"
-                      value="email"
-                      checked={contactType === "email"}
-                      onChange={() => {
-                        setContactType("email");
-                        setContactError(null);
-                      }}
-                      className="h-4 w-4 accent-[#045da2]"
-                    />
-                    <span>Email</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-gray-700 dark:text-gray-200">
-                    <input
-                      type="radio"
-                      name="contactType"
                       value="phone"
                       checked={contactType === "phone"}
                       onChange={() => {
@@ -613,6 +599,20 @@ export default function ChatWindow() {
                       className="h-4 w-4 accent-[#045da2]"
                     />
                     <span>Phone number</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-gray-700 dark:text-gray-200">
+                    <input
+                      type="radio"
+                      name="contactType"
+                      value="email"
+                      checked={contactType === "email"}
+                      onChange={() => {
+                        setContactType("email");
+                        setContactError(null);
+                      }}
+                      className="h-4 w-4 accent-[#045da2]"
+                    />
+                    <span>Email</span>
                   </label>
                 </div>
 
