@@ -29,13 +29,18 @@ export async function trackReplyLinks(args: {
   const replacements: Record<string, string> = {};
   for (const url of urls) {
     const code = makeCode();
-    await supabase.from("tracked_links").insert({
+    const { error } = await supabase.from("tracked_links").insert({
       vendor_id: vendorId,
       code,
       target_url: url,
       session_id: sessionId || null,
       question: (question || "").slice(0, 500) || null,
     });
+    if (error) {
+      console.error("tracked_links insert error", error);
+      // Fall back to original URL so the link still works.
+      continue;
+    }
     replacements[url] = `${args.origin}/go/${code}`;
   }
 

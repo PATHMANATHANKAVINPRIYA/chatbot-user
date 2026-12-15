@@ -110,14 +110,78 @@ async function saveLead(vendorId: string, sessionId: string, profile: UserProfil
   }
 }
 
-function validateContact(type: ContactType, value: string): string | null {
+const PHONE_COUNTRY_CODES = [
+  { code: "+94", label: "Sri Lanka (+94)" },
+  { code: "+91", label: "India (+91)" },
+  { code: "+1", label: "USA/Canada (+1)" },
+  { code: "+44", label: "UK (+44)" },
+  { code: "+61", label: "Australia (+61)" },
+  { code: "+971", label: "UAE (+971)" },
+  { code: "+966", label: "Saudi Arabia (+966)" },
+  { code: "+65", label: "Singapore (+65)" },
+  { code: "+60", label: "Malaysia (+60)" },
+  { code: "+974", label: "Qatar (+974)" },
+];
+
+function normalizePhone(countryCode: string, value: string): { normalized: string; localDigits: string } {
+  let raw = value.trim().replace(/[\s\-()]/g, "");
+  const ccDigits = countryCode.replace(/\D/g, "");
+
+  // If user pasted a full international number (+94..., 94..., etc.)
+  if (raw.startsWith("+")) raw = raw.slice(1);
+  let digits = raw.replace(/\D/g, "");
+
+  // If pasted with country code prefix, strip it for local-digit validation.
+  if (digits.startsWith(ccDigits)) {
+    const withoutCc = digits.slice(ccDigits.length);
+    // Keep as country-code form only when it looks like a full intl number.
+    if (withoutCc.length > 0 && (raw.startsWith("+") || digits.length > withoutCc.length + 1)) {
+      // For SL: +94771234567 -> local 771234567
+      if (countryCode === "+94") {
+        const local = withoutCc.startsWith("0") ? withoutCc.slice(1) : withoutCc;
+        return { normalized: `+94${local}`, localDigits: local };
+      }
+      return { normalized: `+${ccDigits}${withoutCc}`, localDigits: withoutCc };
+    }
+  }
+
+  if (countryCode === "+94") {
+    // Accept 0771234567 (10 digits) or 771234567 (9 digits)
+    let local = digits;
+    if (local.startsWith("0")) local = local.slice(1);
+    return { normalized: `+94${local}`, localDigits: local };
+  }
+
+  // Generic: strip leading 0 if user typed local style
+  let local = digits;
+  if (local.startsWith("0")) local = local.slice(1);
+  return { normalized: `+${ccDigits}${local}`, localDigits: local };
+}
+
+function validateContact(type: ContactType, value: string, countryCode = "+94"): string | null {
   const v = value.trim();
   if (!v) return type === "email" ? "Email is required." : "Phone number is required.";
   if (type === "email") {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return "Please enter a valid email address.";
   } else {
-    const digits = v.replace(/[\s\-()+]/g, "");
-    if (!/^\+?\d{7,15}$/.test(digits)) return "Please enter a valid phone number (7-15 digits).";
+    const { localDigits, normalized } = normalizePhone(countryCode, v);
+    if (!/^\d+$/.test(localDigits) || localDigits.length === 0) return "Please enter a valid phone number.";
+
+    if (countryCode === "+94") {
+      // Sri Lanka local: 0771234567 (10 digits). Stored as +94 + 771234567 (9 digits, no leading 0).
+      if (localDigits.length !== 9) {
+        return "Enter a valid Sri Lankan number (10 digits, e.g. 0771234567).";
+      }
+      if (!/^7\d{8}$/.test(localDigits)) {
+        return "Enter a valid Sri Lankan mobile number (e.g. 0771234567).";
+      }
+      return null;
+    }
+
+    const totalDigits = normalized.replace(/\D/g, "");
+    if (totalDigits.length < 7 || totalDigits.length > 15) {
+      return "Please enter a valid phone number (7-15 digits).";
+    }
   }
   return null;
 }
@@ -207,6 +271,7 @@ export default function ChatWindow() {
   const [onboardingStep, setOnboardingStep] = useState<"contact" | "name" | "done">("contact");
   const [contactType, setContactType] = useState<ContactType>("phone");
   const [contactValue, setContactValue] = useState("");
+  const [phoneCountryCode, setPhoneCountryCode] = useState("+94");
   const [contactError, setContactError] = useState<string | null>(null);
   const [nameValue, setNameValue] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
@@ -394,13 +459,14 @@ export default function ChatWindow() {
 
   function handleContactSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const err = validateContact(contactType, contactValue);
+    const err = validateContact(contactType, contactValue, phoneCountryCode);
     if (err) {
       setContactError(err);
       return;
     }
     setContactError(null);
-    const value = contactValue.trim();
+    const rawValue = contactValue.trim();
+    const value = contactType === "phone" ? normalizePhone(phoneCountryCode, rawValue).normalized : rawValue;
     setDraftContact({ type: contactType, value });
     setMessages((p) => [
       ...p,
@@ -617,20 +683,43 @@ export default function ChatWindow() {
                 </div>
 
                 <div>
-                  <input
-                    type={contactType === "email" ? "email" : "tel"}
-                    value={contactValue}
-                    onChange={(e) => {
-                      setContactValue(e.target.value);
-                      if (contactError) setContactError(null);
-                    }}
-                    placeholder={contactType === "email" ? "Enter your email" : "Enter your phone number"}
-                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-gray-400 dark:bg-[#0f172a] dark:text-gray-100 dark:placeholder:text-gray-400 ${
-                      contactError ? "border-red-400 bg-red-50 dark:bg-red-950/30" : "border-gray-200 dark:border-gray-600"
-                    }`}
-                    aria-label={contactType === "email" ? "Email address" : "Phone number"}
-                    autoComplete={contactType === "email" ? "email" : "tel"}
-                  />
+                  <div className={`flex gap-2 ${contactType === "phone" ? "" : ""}`}>
+                    {contactType === "phone" && (
+                      <select
+                        value={phoneCountryCode}
+                        onChange={(e) => {
+                          setPhoneCountryCode(e.target.value);
+                          if (contactError) setContactError(null);
+                        }}
+                        className="w-[132px] shrink-0 rounded-lg border border-gray-200 bg-white px-2 py-2 text-sm text-gray-900 outline-none focus:border-gray-400 dark:border-gray-600 dark:bg-[#0f172a] dark:text-gray-100"
+                        aria-label="Country code"
+                      >
+                        {PHONE_COUNTRY_CODES.map((c) => (
+                          <option key={c.code} value={c.code}>{c.label}</option>
+                        ))}
+                      </select>
+                    )}
+                    <input
+                      type={contactType === "email" ? "email" : "tel"}
+                      inputMode={contactType === "email" ? "email" : "numeric"}
+                      pattern={contactType === "phone" ? "[0-9+ ]*" : undefined}
+                      value={contactValue}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setContactValue(contactType === "phone" ? v.replace(/[^\d+\s]/g, "") : v);
+                        if (contactError) setContactError(null);
+                      }}
+                      placeholder={contactType === "email" ? "Enter your email" : (phoneCountryCode === "+94" ? "0771234567" : "Enter phone number")}
+                      className={`w-full min-w-0 rounded-lg border bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-gray-400 dark:bg-[#0f172a] dark:text-gray-100 dark:placeholder:text-gray-400 ${
+                        contactError ? "border-red-400 bg-red-50 dark:bg-red-950/30" : "border-gray-200 dark:border-gray-600"
+                      }`}
+                      aria-label={contactType === "email" ? "Email address" : "Phone number"}
+                      autoComplete={contactType === "email" ? "email" : "tel"}
+                    />
+                  </div>
+                  {contactType === "phone" && phoneCountryCode === "+94" && (
+                    <p className="mt-1 text-[11px] text-gray-500 dark:text-gray-400">Sri Lanka: enter 10 digits (e.g. 0771234567). It will be saved with +94.</p>
+                  )}
                   {contactError && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{contactError}</p>}
                 </div>
 
