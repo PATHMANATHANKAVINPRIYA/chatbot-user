@@ -1,7 +1,7 @@
 ﻿import { answer, getPublicConfig } from "@/lib/bot";
 import { CHATBOT_UNAVAILABLE_MESSAGE, isChatbotEnabled } from "@/lib/chatbot-guard";
 import { getSupabase, getSupabaseAdmin } from "@/lib/supabase";
-import { trackReplyLinks } from "@/lib/track-links";
+
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
@@ -52,19 +52,7 @@ export async function POST(req: Request) {
   try {
     const result = await answer(vendorId, message, botId || undefined);
 
-    // Track links in chatbot reply (best-effort)
-    try {
-      const origin = (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_WIDGET_URL || new URL(req.url).origin).replace(/\/+$/, "");
-      result.reply = await trackReplyLinks({
-        vendorId,
-        sessionId,
-        question: message,
-        reply: String(result.reply || ""),
-        origin,
-      });
-    } catch (e) {
-      console.error("trackReplyLinks error", e);
-    }
+    // Return original document links directly (no tracking redirect rewrite).
 
     // Store chat messages (best-effort)
     try {
