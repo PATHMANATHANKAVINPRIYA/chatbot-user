@@ -1,9 +1,44 @@
 (function () {
+  try {
+    var params = new URLSearchParams(window.location.search);
+    var code = params.get("pv_code");
+    var vid = params.get("pv_vid");
+    var sid = params.get("pv_sid");
+    if (code) {
+      var script = document.currentScript;
+      var origin = "";
+      try { origin = new URL(script.src).origin; } catch (e) { origin = ""; }
+      var start = Date.now();
+      var sent = false;
+      function send() {
+        if (sent || !origin || window.__pvTracked) return;
+        window.__pvTracked = true;
+        sent = true;
+        var seconds = Math.max(0, Math.round((Date.now() - start) / 1000));
+        var payload = JSON.stringify({ code: code, visitorId: vid || "", sessionId: sid || "", timeOnPageSeconds: seconds });
+        var url = origin + "/api/track";
+        try {
+          if (navigator.sendBeacon) {
+            navigator.sendBeacon(url, new Blob([payload], { type: "application/json" }));
+          } else {
+            fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: true }).catch(function () {});
+          }
+        } catch (e) {}
+      }
+      document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") send(); });
+      window.addEventListener("pagehide", send);
+      window.addEventListener("beforeunload", send);
+    }
+  } catch (e) {}
+})();
+
+﻿(function () {
   if (window.__chatbotLoaded) return;
   window.__chatbotLoaded = true;
 
   var script = document.currentScript;
   var vendorId = (script && script.getAttribute("data-vendor-id")) || "default";
+  var botId = (script && script.getAttribute("data-bot-id")) || "";
   var baseUrl = new URL(script.src).origin;
   var iframe = null, open = false;
   var accent = "#00ac54";
@@ -68,7 +103,9 @@
 
   function createIframe() {
     iframe = document.createElement("iframe");
-    iframe.src = baseUrl + "/widget?vendorId=" + encodeURIComponent(vendorId) + "&domain=" + encodeURIComponent(parentDomain());
+    var params = "vendorId=" + encodeURIComponent(vendorId) + "&domain=" + encodeURIComponent(parentDomain());
+    if (botId) params += "&botId=" + encodeURIComponent(botId);
+    iframe.src = baseUrl + "/widget?" + params;
     iframe.title = "Chat";
     var mobile = window.matchMedia("(max-width: 480px)").matches;
     iframe.style.cssText = mobile
@@ -92,7 +129,9 @@
   });
 
   // Load the vendor's appearance and teaser message
-  fetch(baseUrl + "/api/config?vendorId=" + encodeURIComponent(vendorId) + "&origin=" + encodeURIComponent((function(){ try { return window.location.origin; } catch(e){ return ""; } })()))
+  var configUrl = baseUrl + "/api/config?vendorId=" + encodeURIComponent(vendorId) + "&origin=" + encodeURIComponent((function(){ try { return window.location.origin; } catch(e){ return ""; } })());
+  if (botId) configUrl += "&botId=" + encodeURIComponent(botId);
+  fetch(configUrl)
     .then(function (r) { return r.json(); })
     .then(function (cfg) {
       if (cfg && cfg.domainAllowed === false) {
@@ -122,3 +161,4 @@
   document.body.appendChild(teaser);
   document.body.appendChild(btn);
 })();
+

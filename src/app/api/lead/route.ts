@@ -24,6 +24,7 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
 
   const vendorId = clean(body?.vendorId, 64);
+  const botId = clean(body?.botId, 64);
   const sessionId = clean(body?.sessionId, 128);
   const name = clean(body?.name, 60).replace(/\s+/g, " ");
   const contactType = clean(body?.contactType, 10);
@@ -55,13 +56,14 @@ export async function POST(req: Request) {
   }
 
   // Create or reuse customer by unique contact (per vendor).
-  const { data: existing, error: findError } = await supabase
+  let findQ = supabase
     .from("chat_customers")
     .select("id,name,status")
     .eq("vendor_id", vendorId)
     .eq("contact_type", contactType)
-    .eq("contact", contact)
-    .maybeSingle();
+    .eq("contact", contact);
+  if (botId) findQ = findQ.eq("bot_id", botId);
+  const { data: existing, error: findError } = await findQ.maybeSingle();
 
   if (findError) {
     console.error("chat_customers find error", findError);
@@ -77,13 +79,14 @@ export async function POST(req: Request) {
     }
     await supabase
       .from("chat_customers")
-      .update({ name, last_session_id: sessionId, updated_at: new Date().toISOString() })
+      .update({ name, last_session_id: sessionId, bot_id: botId || null, updated_at: new Date().toISOString() })
       .eq("id", customerId);
   } else if (!findError) {
     const { data: created, error: createError } = await supabase
       .from("chat_customers")
       .insert({
         vendor_id: vendorId,
+        bot_id: botId || null,
         name,
         contact_type: contactType,
         contact,
@@ -95,18 +98,19 @@ export async function POST(req: Request) {
 
     if (createError) {
       // Race/unique conflict: fetch existing
-      const { data: again } = await supabase
+      let againQ = supabase
         .from("chat_customers")
         .select("id,status")
         .eq("vendor_id", vendorId)
         .eq("contact_type", contactType)
-        .eq("contact", contact)
-        .maybeSingle();
+        .eq("contact", contact);
+      if (botId) againQ = againQ.eq("bot_id", botId);
+      const { data: again } = await againQ.maybeSingle();
       customerId = (again?.id as string | undefined) ?? null;
       blocked = (again?.status as string | undefined) === "blocked";
       if (blocked) return Response.json({ error: "blocked", message: "This contact has been blocked." }, { status: 403 });
       if (customerId) {
-        await supabase.from("chat_customers").update({ name, last_session_id: sessionId, updated_at: new Date().toISOString() }).eq("id", customerId);
+        await supabase.from("chat_customers").update({ name, last_session_id: sessionId, bot_id: botId || null, updated_at: new Date().toISOString() }).eq("id", customerId);
       }
     } else {
       customerId = (created?.id as string | undefined) ?? null;
@@ -118,6 +122,7 @@ export async function POST(req: Request) {
     const { error: sessionError } = await supabase.from("chat_sessions").upsert(
       {
         vendor_id: vendorId,
+        bot_id: botId || null,
         customer_id: customerId,
         session_id: sessionId,
         last_seen_at: new Date().toISOString(),
@@ -131,6 +136,7 @@ export async function POST(req: Request) {
   const { error: leadError } = await supabase.from("chat_leads").upsert(
     {
       vendor_id: vendorId,
+      bot_id: botId || null,
       session_id: sessionId,
       name,
       contact_type: contactType,

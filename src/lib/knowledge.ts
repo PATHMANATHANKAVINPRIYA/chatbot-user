@@ -1,4 +1,4 @@
-import fs from "node:fs/promises";
+﻿import fs from "node:fs/promises";
 import path from "node:path";
 import { getTrainingDocuments } from "./supabase";
 
@@ -123,11 +123,13 @@ function parseMarkdown(md: string, fileName: string) {
 
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
-export async function loadKnowledgeBase(vendorId: string): Promise<KnowledgeBase> {
+export async function loadKnowledgeBase(vendorId: string, botId?: string | null): Promise<KnowledgeBase> {
   const safeVendorId = VENDOR_ID_RE.test(vendorId) ? vendorId : "default";
+  const safeBotId = (botId || "").trim();
   const id = safeVendorId !== "default" && (await exists(path.join(DOCS_DIR, safeVendorId))) ? safeVendorId : "default";
 
-  const cached = cache.get(safeVendorId);
+  const cacheKey = `${safeVendorId}::${safeBotId || "default"}`;
+  const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.kb;
 
   const dir = path.join(DOCS_DIR, id);
@@ -153,8 +155,8 @@ export async function loadKnowledgeBase(vendorId: string): Promise<KnowledgeBase
     }
   }
 
-  // 2) Uploaded training documents from DB (vendor dashboard)
-  const dbDocs = await getTrainingDocuments(safeVendorId);
+  // 2) Uploaded training documents from DB (per bot; falls back to legacy vendor docs)
+  const dbDocs = await getTrainingDocuments(safeVendorId, safeBotId || undefined);
   for (const doc of dbDocs) {
     const title = (doc.title || "Document").trim() || "Document";
     for (const s of parseMarkdown(doc.content || "", `${title}.md`)) {
@@ -171,7 +173,7 @@ export async function loadKnowledgeBase(vendorId: string): Promise<KnowledgeBase
   for (const s of sections) for (const t of new Set(s.tokens)) docFreq.set(t, (docFreq.get(t) ?? 0) + 1);
   const avgLength = sections.reduce((n, s) => n + s.tokens.length, 0) / Math.max(sections.length, 1);
   const kb = { config, sections, avgLength, docFreq };
-  cache.set(safeVendorId, { kb, at: Date.now() });
+  cache.set(cacheKey, { kb, at: Date.now() });
   return kb;
 }
 

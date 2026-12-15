@@ -84,13 +84,14 @@ function saveProfile(vendorId: string, profile: UserProfile) {
 
 // Persist name + contact to the DB (per vendor). Never blocks the chat:
 // failures are logged so they show up in the console instead of vanishing.
-async function saveLead(vendorId: string, sessionId: string, profile: UserProfile): Promise<{ blocked?: boolean }> {
+async function saveLead(vendorId: string, sessionId: string, profile: UserProfile, botId?: string): Promise<{ blocked?: boolean }> {
   try {
     const res = await fetch("/api/lead", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         vendorId,
+        botId: botId || undefined,
         sessionId,
         name: profile.name,
         contactType: profile.contactType,
@@ -163,7 +164,7 @@ function RichText({ text }: { text: string }) {
             <span key={i}>
               <a
                 href={href}
-                target="_blank"
+                target="_top"
                 rel="noreferrer"
                 className="break-all font-medium text-blue-600 hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
               >
@@ -182,6 +183,7 @@ function RichText({ text }: { text: string }) {
 export default function ChatWindow() {
   const searchParams = useSearchParams();
   const vendorId = searchParams.get("vendorId") || "default";
+  const botId = searchParams.get("botId") || "";
   const themeParam = searchParams.get("theme");
   const [isDark, setIsDark] = useState(false);
   const [config, setConfig] = useState<Config | null>(null);
@@ -227,7 +229,8 @@ export default function ChatWindow() {
     let cancelled = false;
     (async () => {
       const domain = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("domain") || "") : "";
-      const cfg: Config = await fetch(`/api/config?vendorId=${encodeURIComponent(vendorId)}&origin=${encodeURIComponent(domain)}`).then((r) => r.json());
+      const botQs = botId ? `&botId=${encodeURIComponent(botId)}` : "";
+      const cfg: Config = await fetch(`/api/config?vendorId=${encodeURIComponent(vendorId)}${botQs}&origin=${encodeURIComponent(domain)}`).then((r) => r.json());
       if (cancelled) return;
       setConfig(cfg);
 
@@ -238,13 +241,14 @@ export default function ChatWindow() {
         const sid = getSessionId(vendorId);
         // Re-sync the lead in case the first save failed (e.g. DB was down);
         // the server ignores duplicates for the same session.
-        void saveLead(vendorId, sid, existing);
+        void saveLead(vendorId, sid, existing, botId);
 
         // Load previous chats for this same session (old sessions are not shown).
         openedRef.current = true; // prevent welcome replay while checking history
         try {
           const domain = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("domain") || "") : "";
-          const r = await fetch(`/api/messages?vendorId=${encodeURIComponent(vendorId)}&sessionId=${encodeURIComponent(sid)}&origin=${encodeURIComponent(domain)}`);
+          const botQs = botId ? `&botId=${encodeURIComponent(botId)}` : "";
+          const r = await fetch(`/api/messages?vendorId=${encodeURIComponent(vendorId)}&sessionId=${encodeURIComponent(sid)}&origin=${encodeURIComponent(domain)}${botQs}`);
           const d = await r.json();
           const hist = Array.isArray(d?.messages) ? d.messages : [];
           if (!cancelled && hist.length > 0) {
@@ -349,6 +353,7 @@ export default function ChatWindow() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           vendorId,
+          botId: botId || undefined,
           sessionId: sessionId || getSessionId(vendorId),
           message: msg,
           domain,
@@ -430,7 +435,7 @@ export default function ChatWindow() {
     setOnboardingStep("done");
 
     const sid = sessionId || getSessionId(vendorId);
-    const result = await saveLead(vendorId, sid, newProfile);
+    const result = await saveLead(vendorId, sid, newProfile, botId);
     if (result.blocked) {
       addBot({ text: "This contact has been blocked. Please contact support." });
     }
@@ -710,6 +715,7 @@ export default function ChatWindow() {
     </div>
   );
 }
+
 
 
 
