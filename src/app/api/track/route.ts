@@ -47,7 +47,28 @@ export async function POST(req: Request) {
     if (id) {
       await supabase.from("link_clicks").update(payload).eq("id", id);
     } else {
-      await supabase.from("link_clicks").update(payload).eq("code", code);
+      // No click row found (e.g. redirect insert failed). Create one so time is still tracked.
+      const { data: link } = await supabase
+        .from("tracked_links")
+        .select("id,vendor_id,target_url,session_id,question")
+        .eq("code", code)
+        .maybeSingle();
+
+      if (link) {
+        await supabase.from("link_clicks").insert({
+          vendor_id: (link as any).vendor_id,
+          tracked_link_id: (link as any).id,
+          code,
+          visitor_id: visitorId || null,
+          session_id: sessionId || (link as any).session_id || null,
+          question: (link as any).question || null,
+          target_url: (link as any).target_url || null,
+          clicked_at: new Date().toISOString(),
+          ...payload,
+        });
+      } else {
+        await supabase.from("link_clicks").update(payload).eq("code", code);
+      }
     }
   } catch {
     // best-effort

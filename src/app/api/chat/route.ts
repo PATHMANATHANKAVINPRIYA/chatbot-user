@@ -1,6 +1,7 @@
 ﻿import { answer, getPublicConfig } from "@/lib/bot";
 import { CHATBOT_UNAVAILABLE_MESSAGE, isChatbotEnabled } from "@/lib/chatbot-guard";
 import { getSupabase, getSupabaseAdmin } from "@/lib/supabase";
+import { trackReplyLinks } from "@/lib/track-links";
 
 
 export async function POST(req: Request) {
@@ -52,7 +53,21 @@ export async function POST(req: Request) {
   try {
     const result = await answer(vendorId, message, botId || undefined);
 
-    // Return original document links directly (no tracking redirect rewrite).
+    // Rewrite links in the reply to tracked /go/<code> links and store them (best-effort).
+    let reply = String(result.reply || "");
+    try {
+      const origin = new URL(req.url).origin;
+      reply = await trackReplyLinks({
+        vendorId,
+        sessionId: sessionId || undefined,
+        question: message,
+        reply,
+        origin,
+      });
+    } catch (err) {
+      console.error("trackReplyLinks error", err);
+    }
+    const trackedResult = { ...result, reply };
 
     // Store chat messages (best-effort)
     try {
@@ -70,14 +85,14 @@ export async function POST(req: Request) {
         }
         await sb.from("chat_messages").insert([
           { vendor_id: vendorId, bot_id: botId || null, customer_id: customerId, session_id: sessionId || "unknown", role: "user", message, source: null },
-          { vendor_id: vendorId, bot_id: botId || null, customer_id: customerId, session_id: sessionId || "unknown", role: "bot", message: String(result.reply || ""), source: String((result as any).source || "") },
+          { vendor_id: vendorId, bot_id: botId || null, customer_id: customerId, session_id: sessionId || "unknown", role: "bot", message: String(trackedResult.reply || ""), source: String((trackedResult as any).source || "") },
         ]);
       }
     } catch (err) {
       console.error("chat_messages insert error", err);
     }
 
-    return Response.json(result);
+    return Response.json(trackedResult);
   } catch (e) {
     console.error(e);
     return Response.json({ error: "Something went wrong" }, { status: 500 });

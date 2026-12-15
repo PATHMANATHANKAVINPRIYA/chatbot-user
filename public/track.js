@@ -8,7 +8,17 @@
 
     var script = document.currentScript;
     var origin = "";
-    try { origin = new URL(script.src).origin; } catch (e) { return; }
+    try {
+      if (script && script.src) origin = new URL(script.src).origin;
+      if (!origin) {
+        var scripts = document.getElementsByTagName("script");
+        for (var i = 0; i < scripts.length; i++) {
+          var src = scripts[i].src || "";
+          if (src.indexOf("/track.js") !== -1) { origin = new URL(src).origin; break; }
+        }
+      }
+    } catch (e) {}
+    if (!origin) return;
 
     var start = Date.now();
     var sent = false;
