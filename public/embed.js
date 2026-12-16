@@ -18,11 +18,7 @@
         var payload = JSON.stringify({ code: code, visitorId: vid || "", sessionId: sid || "", timeOnPageSeconds: seconds });
         var url = origin + "/api/track";
         try {
-          if (navigator.sendBeacon) {
-            navigator.sendBeacon(url, new Blob([payload], { type: "application/json" }));
-          } else {
-            fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: true }).catch(function () {});
-          }
+          fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: true, credentials: "omit" }).catch(function () {});
         } catch (e) {}
       }
       document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") send(); });
