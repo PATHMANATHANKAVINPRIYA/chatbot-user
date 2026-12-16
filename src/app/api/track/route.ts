@@ -1,18 +1,21 @@
 ﻿import { getSupabase, getSupabaseAdmin } from "@/lib/supabase";
 
-function cors() {
+function cors(req?: Request) {
+  const origin = req?.headers.get("origin") || "*";
   return {
-    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
+    "Vary": "Origin",
   };
 }
 
-export async function OPTIONS() {
-  return new Response(null, { status: 204, headers: cors() });
+export async function OPTIONS(req: Request) {
+  return new Response(null, { status: 204, headers: cors(req) });
 }
 
 export async function POST(req: Request) {
+  const headers = cors(req);
   const raw = await req.text().catch(() => "");
   let body: any = null;
   try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
@@ -23,11 +26,11 @@ export async function POST(req: Request) {
   const timeOnPageSeconds = Number(body?.timeOnPageSeconds);
 
   if (!code || !Number.isFinite(timeOnPageSeconds) || timeOnPageSeconds < 0) {
-    return Response.json({ ok: false }, { status: 400, headers: cors() });
+    return Response.json({ ok: false }, { status: 400, headers });
   }
 
   const supabase = getSupabaseAdmin() ?? getSupabase();
-  if (!supabase) return Response.json({ ok: false }, { status: 500, headers: cors() });
+  if (!supabase) return Response.json({ ok: false }, { status: 500, headers });
 
   const seconds = Math.floor(timeOnPageSeconds);
   const payload = { time_on_page_seconds: seconds, last_seen_at: new Date().toISOString() };
@@ -79,5 +82,5 @@ export async function POST(req: Request) {
     console.error("[track] unexpected error:", e);
   }
 
-  return Response.json({ ok: true }, { headers: cors() });
+  return Response.json({ ok: true }, { headers });
 }

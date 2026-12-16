@@ -43,7 +43,8 @@
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: payload,
-            keepalive: true
+            keepalive: true,
+            credentials: "omit"
           }).catch(function () {});
         }
       } catch (e) {}
