@@ -33,14 +33,15 @@ export async function POST(req: Request) {
   const payload = { time_on_page_seconds: seconds, last_seen_at: new Date().toISOString() };
 
   try {
+    // Match by session_id first (most reliable), then fall back to code+visitor, then just code
     let q: any = supabase
       .from("link_clicks")
       .select("id")
       .eq("code", code)
       .order("clicked_at", { ascending: false })
       .limit(1);
-    if (visitorId) q = q.eq("visitor_id", visitorId);
     if (sessionId) q = q.eq("session_id", sessionId);
+    else if (visitorId) q = q.eq("visitor_id", visitorId);
     const { data } = await q;
 
     const id = (data?.[0] as any)?.id;
