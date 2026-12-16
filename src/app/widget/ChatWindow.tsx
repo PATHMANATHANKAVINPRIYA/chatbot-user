@@ -540,7 +540,7 @@ export default function ChatWindow() {
 
   if (config?.domainAllowed === false) {
     return (
-      <div className="flex h-screen items-center justify-center bg-white p-6 text-center text-sm text-gray-600">
+      <div className="flex h-dvh items-center justify-center bg-white p-6 text-center text-sm text-gray-600">
         This chatbot is not available on this domain.
       </div>
     );
@@ -683,7 +683,7 @@ export default function ChatWindow() {
                 </div>
 
                 <div>
-                  <div className={`flex gap-2 ${contactType === "phone" ? "" : ""}`}>
+                  <div className={`flex flex-col gap-2 sm:flex-row ${contactType === "phone" ? "" : ""}`}>
                     {contactType === "phone" && (
                       <select
                         value={phoneCountryCode}
@@ -691,7 +691,7 @@ export default function ChatWindow() {
                           setPhoneCountryCode(e.target.value);
                           if (contactError) setContactError(null);
                         }}
-                        className="w-[132px] shrink-0 rounded-lg border border-gray-200 bg-white px-2 py-2 text-sm text-gray-900 outline-none focus:border-gray-400 dark:border-gray-600 dark:bg-[#0f172a] dark:text-gray-100"
+                        className="w-full shrink-0 rounded-lg border border-gray-200 bg-white px-2 py-2 text-base text-gray-900 outline-none focus:border-gray-400 dark:border-gray-600 dark:bg-[#0f172a] dark:text-gray-100 sm:w-[132px] sm:text-sm"
                         aria-label="Country code"
                       >
                         {PHONE_COUNTRY_CODES.map((c) => (
@@ -710,7 +710,7 @@ export default function ChatWindow() {
                         if (contactError) setContactError(null);
                       }}
                       placeholder={contactType === "email" ? "Enter your email" : (phoneCountryCode === "+94" ? "0771234567" : "Enter phone number")}
-                      className={`w-full min-w-0 rounded-lg border bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-gray-400 dark:bg-[#0f172a] dark:text-gray-100 dark:placeholder:text-gray-400 ${
+                      className={`w-full min-w-0 rounded-lg border bg-white px-3 py-2 text-base text-gray-900 outline-none focus:border-gray-400 dark:bg-[#0f172a] dark:text-gray-100 dark:placeholder:text-gray-400 sm:text-sm ${
                         contactError ? "border-red-400 bg-red-50 dark:bg-red-950/30" : "border-gray-200 dark:border-gray-600"
                       }`}
                       aria-label={contactType === "email" ? "Email address" : "Phone number"}
@@ -753,7 +753,7 @@ export default function ChatWindow() {
                       if (nameError) setNameError(null);
                     }}
                     placeholder="Enter your name"
-                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-gray-400 dark:bg-[#0f172a] dark:text-gray-100 dark:placeholder:text-gray-400 ${
+                    className={`w-full rounded-lg border bg-white px-3 py-2 text-base text-gray-900 outline-none focus:border-gray-400 dark:bg-[#0f172a] dark:text-gray-100 dark:placeholder:text-gray-400 sm:text-sm ${
                       nameError ? "border-red-400 bg-red-50 dark:bg-red-950/30" : "border-gray-200 dark:border-gray-600"
                     }`}
                     autoComplete="name"
@@ -783,18 +783,18 @@ export default function ChatWindow() {
           e.preventDefault();
           send(input);
         }}
-        className="flex shrink-0 gap-2 border-t bg-white p-2 dark:border-gray-700 dark:bg-[#0f172a]"
+        className="flex shrink-0 gap-2 border-t bg-white p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] dark:border-gray-700 dark:bg-[#0f172a]"
       >
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={onboardingStep === "done" ? "Type your question..." : "Complete the steps above to start chatting..."}
-          className="flex-1 rounded-full border border-gray-200 dark:border-gray-600 bg-white px-3 py-2 text-gray-900 outline-none focus:border-gray-400 disabled:bg-gray-50 disabled:text-gray-400 dark:border-gray-700 dark:bg-[#1a2438] dark:text-gray-100 dark:placeholder:text-gray-400 dark:disabled:bg-[#162033]"
+          placeholder={onboardingStep === "done" ? "Type your question..." : "Complete steps above..."}
+          className="flex-1 rounded-full border border-gray-200 dark:border-gray-600 bg-white px-3 py-2 text-base text-gray-900 outline-none focus:border-gray-400 disabled:bg-gray-50 disabled:text-gray-400 dark:border-gray-700 dark:bg-[#1a2438] dark:text-gray-100 dark:placeholder:text-gray-400 dark:disabled:bg-[#162033] sm:text-sm"
           disabled={onboardingStep !== "done"}
         />
         <button
           type="submit"
-          className="rounded-full px-4 font-medium text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
+          className="rounded-full px-4 py-2 font-medium text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
           style={{ background: sendColor }}
           disabled={typing || onboardingStep !== "done"}
         >
