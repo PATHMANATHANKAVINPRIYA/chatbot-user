@@ -42,21 +42,24 @@ export async function POST(req: Request) {
       .limit(1);
     if (sessionId) q = q.eq("session_id", sessionId);
     else if (visitorId) q = q.eq("visitor_id", visitorId);
-    const { data } = await q;
+    const { data, error: selectErr } = await q;
+    if (selectErr) console.error("[track] select error:", selectErr);
 
     const id = (data?.[0] as any)?.id;
     if (id) {
-      await supabase.from("link_clicks").update(payload).eq("id", id);
+      const { error: updateErr } = await supabase.from("link_clicks").update(payload).eq("id", id);
+      if (updateErr) console.error("[track] update error:", updateErr);
     } else {
-      // No click row found (e.g. redirect insert failed). Create one so time is still tracked.
-      const { data: link } = await supabase
+      console.log("[track] no click row found for code:", code, "session:", sessionId, "visitor:", visitorId);
+      const { data: link, error: linkErr } = await supabase
         .from("tracked_links")
         .select("id,vendor_id,target_url,session_id,question")
         .eq("code", code)
         .maybeSingle();
+      if (linkErr) console.error("[track] tracked_links lookup error:", linkErr);
 
       if (link) {
-        await supabase.from("link_clicks").insert({
+        const { error: insertErr } = await supabase.from("link_clicks").insert({
           vendor_id: (link as any).vendor_id,
           tracked_link_id: (link as any).id,
           code,
@@ -67,12 +70,13 @@ export async function POST(req: Request) {
           clicked_at: new Date().toISOString(),
           ...payload,
         });
+        if (insertErr) console.error("[track] insert error:", insertErr);
       } else {
-        await supabase.from("link_clicks").update(payload).eq("code", code);
+        console.error("[track] no tracked_link found for code:", code);
       }
     }
-  } catch {
-    // best-effort
+  } catch (e) {
+    console.error("[track] unexpected error:", e);
   }
 
   return Response.json({ ok: true }, { headers: cors() });

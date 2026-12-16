@@ -19,20 +19,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ code
   if (!visitorId) visitorId = Math.random().toString(36).slice(2, 10);
 
   // record click (best-effort)
-  try {
-    await supabase.from("link_clicks").insert({
-      vendor_id: link.vendor_id,
-      tracked_link_id: link.id,
-      code: link.code,
-      visitor_id: visitorId,
-      session_id: link.session_id || null,
-      question: link.question || null,
-      target_url: link.target_url,
-      clicked_at: new Date().toISOString(),
-    });
-  } catch {
-    // ignore
-  }
+  const { error: insertErr } = await supabase.from("link_clicks").insert({
+    vendor_id: link.vendor_id,
+    tracked_link_id: link.id,
+    code: link.code,
+    visitor_id: visitorId,
+    session_id: link.session_id || null,
+    question: link.question || null,
+    target_url: link.target_url,
+    clicked_at: new Date().toISOString(),
+  });
+  if (insertErr) console.error("[go] link_clicks insert error:", insertErr);
 
   // Pass tracking info in URL params so track.js on vendor site can report time-on-page (no localStorage).
   let dest = link.target_url;
